@@ -37,11 +37,8 @@ import com.plotsquared.core.util.MinecraftVersion;
 import com.plotsquared.core.util.WorldUtil;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldedit.extension.platform.Actor;
-import com.sk89q.worldedit.world.item.ItemType;
-import com.sk89q.worldedit.world.item.ItemTypes;
 import net.kyori.adventure.audience.Audience;
 import org.bukkit.GameMode;
-import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
 import org.bukkit.WeatherType;
 import org.bukkit.entity.Player;
@@ -53,6 +50,7 @@ import org.bukkit.plugin.RegisteredListener;
 import org.bukkit.potion.PotionEffectType;
 import org.checkerframework.checker.index.qual.NonNegative;
 import org.checkerframework.checker.nullness.qual.NonNull;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.util.Set;
 import java.util.UUID;
@@ -64,9 +62,11 @@ import static com.sk89q.worldedit.world.gamemode.GameModes.SURVIVAL;
 
 public class BukkitPlayer extends PlotPlayer<Player> {
 
+    private static final float REDUCED_MUSIC_RANGE = 1_000_000f;
     private static boolean CHECK_EFFECTIVE = true;
     public final Player player;
     private String name;
+    private volatile @Nullable String currentMusic;
 
     /**
      * @param plotAreaManager   PlotAreaManager instance
@@ -312,23 +312,25 @@ public class BukkitPlayer extends PlotPlayer<Player> {
     }
 
     @Override
-    public void playMusic(final @NonNull Location location, final @NonNull ItemType id) {
-        if (id == ItemTypes.AIR) {
-            if (MinecraftVersion.current().isOlderOrEqualThan(MinecraftVersion.THE_WILD_UPDATE)) {
-                player.stopSound(SoundCategory.MUSIC);
-                return;
-            }
-            // 1.18 and downwards require a specific Sound to stop (even tho the packet does not??)
-            for (final Sound sound : Sound.values()) {
-                if (sound.name().startsWith("MUSIC_DISC")) {
-                    this.player.stopSound(sound, SoundCategory.MUSIC);
-                }
-            }
-            return;
+    public void playMusic(final @NonNull Location location, final @NonNull String sound, final float volume) {
+        stopMusic();
+        this.currentMusic = sound;
+        if (volume >= 1f) {
+            this.player.playSound(BukkitUtil.adapt(location), sound, SoundCategory.MUSIC, Float.MAX_VALUE, 1f);
+        } else if (MinecraftVersion.current().isNewerOrEqualThan(19, 4)) {
+            this.player.playSound(this.player, sound, SoundCategory.MUSIC, volume, 1f);
+        } else {
+            final org.bukkit.Location source = this.player.getLocation().add(0, REDUCED_MUSIC_RANGE * (1f - volume), 0);
+            this.player.playSound(source, sound, SoundCategory.MUSIC, REDUCED_MUSIC_RANGE / 16f, 1f);
         }
-        this.player.playSound(BukkitUtil.adapt(location), Sound.valueOf(BukkitAdapter.adapt(id).name()),
-                SoundCategory.MUSIC, Float.MAX_VALUE, 1f
-        );
+    }
+
+    @Override
+    public void stopMusic() {
+        if (this.currentMusic != null) {
+            this.player.stopSound(this.currentMusic, SoundCategory.MUSIC);
+            this.currentMusic = null;
+        }
     }
 
     @SuppressWarnings("deprecation") // Needed for Spigot compatibility
